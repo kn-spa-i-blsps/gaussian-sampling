@@ -41,7 +41,33 @@ Put the medium's `.ckpt` file next to the `.ply`. The viewer loads the first
 checkpoint it finds. Use **Mode** to switch between the splat, water, and combined
 render. Optional camera markers come from `colmap/sparse/0/` next to the splat.
 
-To set defaults for either recorder, copy [recorder.example.conf](recorder.example.conf)
+Open the water recorder with Gaussian tracking:
+
+```bash
+uv run gs-record-water-track /path/to/scene/splat.ply
+```
+
+Enter a number in the **Box** field at the top right to choose the active
+brush. Right-click a visible Gaussian to toggle it in the active box, or hold
+**F** and move the cursor to paint Gaussians into it. Painting a Gaussian
+assigned to another box moves it to the active box. Press **G** to remove the
+Gaussian in the active box closest to the cursor, even through terrain.
+
+The recorder saves labeled selections in `splat.ply.selections.json` beside
+the PLY. Existing selections load into box 1. Each box has its own color in
+the preview, and **L** toggles the glow while keeping the box outlines.
+
+Recorded PNGs and single-frame captures use the scene's original colors and
+contain no glow or box. Each `XXX.png` gets an `XXX_box.json` beside it,
+including in both output folders when marked frames are enabled. The JSON
+contains a `boxes` array with an `index` and inclusive `x_min`, `y_min`,
+`x_max`, and `y_max` pixel coordinates for each projected box. Coordinates
+are measured from the PNG's top-left corner and clipped to the image. The
+legacy `box` field contains coordinates when exactly one box is projected
+and is `null` otherwise.
+The **Water medium** mode shows the medium alone.
+
+To set defaults for the recorders, copy [recorder.example.conf](recorder.example.conf)
 to `recorder.conf` in the directory you run the command from. Edit it to set camera
 controls, resolution, recording FPS, and output settings. Command-line options
 override these defaults.

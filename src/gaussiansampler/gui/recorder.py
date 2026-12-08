@@ -110,9 +110,15 @@ def save_worker(save_queue):
         item = save_queue.get()
         if item is None:
             break
-        path, arr = item
-        Image.fromarray(arr).save(path)
-        save_queue.task_done()
+        path, arr, *callbacks = item
+        try:
+            Image.fromarray(arr).save(path)
+            for callback in callbacks:
+                callback(path)
+        except OSError as error:
+            print(f"Could not finish saving {path}: {error}")
+        finally:
+            save_queue.task_done()
 
 
 def color_to_hex(color):
@@ -127,10 +133,10 @@ def run(renderer, args, extension=None):
     """Run the shared recorder GUI.
 
     ``extension`` may customize camera initialization and frame rendering, and
-    may contribute one additional settings menu. Its render and decoration
-    hooks receive a snapshot of render state on the render worker thread.
-    Ordinary recorder behavior remains here so extensions automatically
-    receive future features.
+    may contribute a settings menu and extra ``control_bindings`` rows.
+    Render and decoration hooks receive a snapshot on the render worker.
+    An optional ``frame_save_callback(context)`` returns a callable that
+    receives the image path on a save worker after the image is written.
     """
     # Imports happen here for extra snappiness when passing bad arguments
     import queue
@@ -271,6 +277,8 @@ def run(renderer, args, extension=None):
             controls_form.addRow("P:", QtWidgets.QLabel("Capture one frame"))
             controls_form.addRow("X:", QtWidgets.QLabel("Lock/unlock rotation"))
             controls_form.addRow("Esc:", QtWidgets.QLabel("Quit"))
+            for binding, description in getattr(extension, "control_bindings", ()):
+                controls_form.addRow(f"{binding}:", QtWidgets.QLabel(description))
             layout.addWidget(keyboard_controls)
 
             self.setLayout(layout)
@@ -478,6 +486,9 @@ def run(renderer, args, extension=None):
                 return
             self.render_widget.set_unmarked_color(color)
 
+    frame_save_callback = getattr(extension, "frame_save_callback", None)
+    frame_presented = getattr(extension, "frame_presented", None)
+
     class RenderWorker(QtCore.QObject):
         render_requested = QtCore.Signal(object)
         frame_ready = QtCore.Signal(object)
@@ -528,14 +539,23 @@ def run(renderer, args, extension=None):
                     unmarked_np = (unmarked.detach().cpu().numpy() * 255).astype(
                         np.uint8
                     )
+                    callbacks = (
+                        (frame_save_callback(context),)
+                        if frame_save_callback is not None
+                        else ()
+                    )
                     if request["marked_path"] is not None:
-                        self.save_queue.put((request["marked_path"], image_np))
-                    self.save_queue.put((request["unmarked_path"], unmarked_np))
+                        self.save_queue.put(
+                            (request["marked_path"], image_np, *callbacks)
+                        )
+                    self.save_queue.put(
+                        (request["unmarked_path"], unmarked_np, *callbacks)
+                    )
 
-                self.frame_ready.emit((display_np, None))
+                self.frame_ready.emit((display_np, context, None))
             except (RuntimeError, ValueError, TypeError) as error:
                 message = f"{type(error).__name__}: {error}"
-                self.frame_ready.emit((None, message))
+                self.frame_ready.emit((None, None, message))
 
     class RenderWidget(QtWidgets.QWidget):
         """Owns camera state and UI input; renders asynchronously."""
@@ -678,12 +698,14 @@ def run(renderer, args, extension=None):
         # -- pause control ----------------------------------------------------
         def _on_render_finished(self, result):
             self.render_pending = False
-            image_np, error = result
+            image_np, context, error = result
             if error is not None:
                 print("Render failed:")
                 print(error)
                 return
             self._current_qimage = self._to_qimage(image_np)
+            if frame_presented is not None:
+                frame_presented(context)
             self.update()
 
         def shutdown(self):
@@ -1039,6 +1061,12 @@ def run(renderer, args, extension=None):
                     lambda: self._toggle_menu(self.extension_menu, self.extension_btn)
                 )
                 self.toolbar.addWidget(self.extension_btn)
+
+            add_toolbar_controls = getattr(extension, "add_toolbar_controls", None)
+            if add_toolbar_controls is not None:
+                add_toolbar_controls(
+                    self.toolbar, self.render_widget, QtCore, QtWidgets
+                )
 
             self.apply_window_size()
 

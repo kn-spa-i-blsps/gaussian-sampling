@@ -70,6 +70,14 @@ class GsplatRenderer:
         torch.cuda.synchronize()
 
     def _rasterize(self, c2w, K, width, height, bg_color, render_mode):
+        image, _, _ = self._rasterize_with_metadata(
+            c2w, K, width, height, bg_color, render_mode
+        )
+        return image
+
+    def _rasterize_with_metadata(
+        self, c2w, K, width, height, bg_color, render_mode, indices=slice(None)
+    ):
         device = self.splats["means"].device
         c2w = torch.as_tensor(c2w, dtype=torch.float32, device=device)
         K = torch.as_tensor(K, dtype=torch.float32, device=device)
@@ -82,12 +90,12 @@ class GsplatRenderer:
             )
         viewmat = c2w.inverse()
 
-        render_out, _, _ = rasterization(
-            self.splats["means"],
-            self.quats_normalized,
-            self.splats["scales"].exp(),
-            self.splats["opacities"].sigmoid(),
-            self.colors,
+        render_out, alpha, metadata = rasterization(
+            self.splats["means"][indices],
+            self.quats_normalized[indices],
+            self.splats["scales"][indices].exp(),
+            self.splats["opacities"][indices].sigmoid(),
+            self.colors[indices],
             viewmat[None],
             K[None],
             width,
@@ -98,7 +106,7 @@ class GsplatRenderer:
             render_mode=render_mode,
         )
 
-        return render_out[0]
+        return render_out[0], alpha[0], metadata
 
     def render_with_depth(self, c2w, K, width, height, bg_color=bg_pink):
         """Render RGB and expected depth for compositing extensions."""
