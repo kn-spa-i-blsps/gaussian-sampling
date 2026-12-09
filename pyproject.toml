@@ -23,7 +23,7 @@ water = [
 ]
 [project.scripts]
 gs-record-water = "gaussiansampler.scripts.record_water:main"
-gs-record-water-track = "gaussiansampler.scripts.record_water_track:main"
+gs-water-box = "gaussiansampler.scripts.record_water_track:main"
 gs-record = "gaussiansampler.scripts.record:main"
 gs-filter = "gaussiansampler.scripts.filter:main"
 gs-score = "gaussiansampler.scripts.score:main"

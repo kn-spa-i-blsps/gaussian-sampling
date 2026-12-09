@@ -44,7 +44,7 @@ render. Optional camera markers come from `colmap/sparse/0/` next to the splat.
 Open the water recorder with Gaussian tracking:
 
 ```bash
-uv run gs-record-water-track /path/to/scene/splat.ply
+uv run gs-water-box /path/to/scene/splat.ply
 ```
 
 Enter a number in the **Box** field at the top right to choose the active
