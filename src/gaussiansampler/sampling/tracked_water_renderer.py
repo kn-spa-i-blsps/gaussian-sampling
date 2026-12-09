@@ -1,6 +1,7 @@
 """Water rendering with selection masks and the projection used for picking."""
 
 import torch
+from gsplat.cuda._wrapper import isect_offset_encode, isect_tiles, rasterize_to_pixels
 
 from gaussiansampler.sampling.water_gsplat_renderer import WaterGsplatRenderer
 
@@ -12,6 +13,7 @@ class SplatProjection:
         self.centers = metadata["means2d"][0]
         self.radii = metadata["radii"][0]
         self.conics = metadata["conics"][0]
+        self.depths = metadata["depths"][0]
         self.opacities = metadata["opacities"][0]
         self.tile_size = metadata["tile_size"]
         self.tile_offsets = metadata["isect_offsets"][0].flatten()
@@ -65,22 +67,53 @@ class SplatProjection:
         nearest = (self.centers[ids] - cursor).square().sum(dim=-1).argmin()
         return ids[nearest].item()
 
-    def bounding_box(self, selection):
-        indices = torch.as_tensor(selection, device=self.centers.device)
+    def bounding_box(self, indices):
         radii = self.radii[indices]
-        valid = (radii > 0).all(dim=-1)
-        centers = self.centers[indices][valid]
-        if centers.numel() == 0:
-            return None
-        radii = radii[valid]
-        lower = (centers - radii).amin(dim=0).floor()
-        upper = (centers + radii).amax(dim=0).ceil()
-        x_min, y_min, x_max, y_max = torch.cat((lower, upper)).int().tolist()
+        invalid = (radii <= 0).any(dim=-1, keepdim=True)
+        centers = self.centers[indices]
+        lower = (centers - radii).masked_fill(invalid, torch.inf).amin(dim=0).floor()
+        upper = (centers + radii).masked_fill(invalid, -torch.inf).amax(dim=0).ceil()
+        x_min, y_min, x_max, y_max = torch.cat((lower, upper)).tolist()
         x_min, y_min = max(0, x_min), max(0, y_min)
         x_max, y_max = min(self.width - 1, x_max), min(self.height - 1, y_max)
         if x_min > x_max or y_min > y_max:
             return None
-        return x_min, y_min, x_max, y_max
+        return int(x_min), int(y_min), int(x_max), int(y_max)
+
+    def render_selection_mask(self, indices, bounds):
+        """Rasterize selected splats in isolation so the glow shows through terrain."""
+        tile_size = self.tile_size
+        x_min, y_min, x_max, y_max = bounds
+        left, top = x_min // tile_size * tile_size, y_min // tile_size * tile_size
+        tile_width = x_max // tile_size - x_min // tile_size + 1
+        tile_height = y_max // tile_size - y_min // tile_size + 1
+        width = min(tile_width * tile_size, self.width - left)
+        height = min(tile_height * tile_size, self.height - top)
+
+        # Preserve the scene's tile boundaries and pixel sampling in the crop.
+        centers = self.centers[indices][None] - self.centers.new_tensor((left, top))
+        opacities = self.opacities[indices][None]
+        _, intersections, splat_ids = isect_tiles(
+            centers,
+            self.radii[indices][None],
+            self.depths[indices][None],
+            tile_size,
+            tile_width,
+            tile_height,
+        )
+        offsets = isect_offset_encode(intersections, 1, tile_width, tile_height)
+        _, alpha = rasterize_to_pixels(
+            centers,
+            self.conics[indices][None],
+            torch.zeros_like(opacities[..., None]),
+            opacities,
+            width,
+            height,
+            tile_size,
+            offsets,
+            splat_ids,
+        )
+        return (alpha[0, ..., 0].clamp(0, 1) * 255).byte().cpu().numpy(), (left, top)
 
 
 class TrackedWaterRenderer(WaterGsplatRenderer):
@@ -94,17 +127,3 @@ class TrackedWaterRenderer(WaterGsplatRenderer):
         )
         self.projection = SplatProjection(metadata)
         return image
-
-    def render_selection_mask(self, c2w, K, width, height, selection):
-        """Rasterize selected splats in isolation so the glow shows through terrain."""
-        indices = torch.as_tensor(selection, device=self.colors.device)
-        _, alpha, _ = self._rasterize_with_metadata(
-            c2w,
-            K,
-            width,
-            height,
-            bg_color=(0, 0, 0),
-            render_mode="RGB",
-            indices=indices,
-        )
-        return (alpha[..., 0].clamp(0, 1) * 255).byte().cpu().numpy()

@@ -8,17 +8,47 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import numpy as np
+import torch
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from gaussiansampler.gui.water_recorder import WaterRecorderExtension
 
 _MAX_BOX_NUMBER = 2_147_483_647
+_BOX_COLORS = (
+    (56, 240, 78),  # Green
+    (255, 139, 34),  # Orange
+    (80, 146, 255),  # Blue
+    (246, 85, 204),  # Magenta
+    (45, 223, 229),  # Cyan
+    (255, 72, 81),  # Red
+    (187, 129, 255),  # Violet
+    (238, 241, 249),  # White
+    (39, 177, 139),  # Teal
+    (220, 164, 129),  # Tan
+)
 
 
 def box_color(number):
-    hue = (1 / 3 + (number - 1) * 0.618033988749895) % 1
-    saturation = (1, 0.75, 0.88)[(number - 1) % 3]
+    index = number - 1
+    if index < len(_BOX_COLORS):
+        return _BOX_COLORS[index]
+    hue = (index * 0.618033988749895) % 1
+    saturation = (0.50, 0.80, 1.0)[index % 3]
     return tuple(round(channel * 255) for channel in hsv_to_rgb(hue, saturation, 1))
+
+
+def _selection_glow(alpha, origin, frame_size):
+    # Leave room for the dilation and blur, clipped at the actual frame edges.
+    padding = 16
+    x, y = origin
+    height, width = alpha.shape
+    left, top = max(x - padding, 0), max(y - padding, 0)
+    right = min(x + width + padding, frame_size[0])
+    bottom = min(y + height + padding, frame_size[1])
+    mask = Image.new("L", (right - left, bottom - top))
+    mask.paste(Image.fromarray(alpha), (x - left, y - top))
+    halo = mask.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(4))
+    return (left, top, right, bottom), ImageChops.screen(mask, halo)
 
 
 class TrackedWaterRecorderExtension(WaterRecorderExtension):
@@ -42,6 +72,7 @@ class TrackedWaterRecorderExtension(WaterRecorderExtension):
         self.selection_path = ply_path.with_suffix(ply_path.suffix + ".selections.json")
         self.displayed_projection = None
         self.glow_enabled = True
+        self._selection_preview = None
         self.active_box = 1
         try:
             digest = hashlib.sha256()
@@ -105,47 +136,52 @@ class TrackedWaterRecorderExtension(WaterRecorderExtension):
     def render(self, render_widget, c2w, bg_color):
         renderer = render_widget.renderer
         image = super().render(render_widget, c2w, bg_color)
-        if not hasattr(render_widget, "projection"):
-            # The preview and both saved versions share the first pass's boxes.
-            boxes = self.boxes
-            glow_enabled = self.glow_enabled
-            render_widget.projection = (
-                None if render_widget.render_mode == 1 else renderer.projection
-            )
-            render_widget.selection_boxes = {}
-            render_widget.selection_glows = {}
-            if render_widget.projection is None:
-                return image
-            for number, selection in sorted(boxes.items()):
-                bounds = render_widget.projection.bounding_box(selection)
-                if bounds is None:
-                    continue
-                render_widget.selection_boxes[number] = bounds
-                if not glow_enabled:
-                    continue
-                mask = Image.fromarray(
-                    renderer.render_selection_mask(
-                        c2w,
-                        render_widget.K,
-                        render_widget.args.width,
-                        render_widget.args.height,
-                        selection,
-                    )
+        if hasattr(render_widget, "projection"):
+            return image
+
+        # The preview and both saved versions share the first pass's boxes.
+        projection = None if render_widget.render_mode == 1 else renderer.projection
+        render_widget.projection = projection
+        render_widget.selection_boxes = {}
+        render_widget.selection_glows = {}
+        boxes = self.boxes
+        if not boxes:
+            self._selection_preview = None
+        if projection is None or not boxes:
+            return image
+
+        glow_enabled = self.glow_enabled
+        size = (projection.width, projection.height)
+        view = (c2w.tobytes(), render_widget.K.tobytes(), size, glow_enabled)
+        cached = self._selection_preview
+        if cached is not None and cached[0] is boxes and cached[1] == view:
+            _, _, render_widget.selection_boxes, render_widget.selection_glows = cached
+            return image
+
+        for number, selection in sorted(boxes.items()):
+            indices = torch.as_tensor(selection, device=projection.centers.device)
+            bounds = projection.bounding_box(indices)
+            if bounds is None:
+                continue
+            render_widget.selection_boxes[number] = bounds
+            if glow_enabled:
+                alpha, origin = projection.render_selection_mask(indices, bounds)
+                render_widget.selection_glows[number] = _selection_glow(
+                    alpha, origin, size
                 )
-                # Expand tiny splats before blurring so even subpixel selections glow.
-                halo = mask.filter(ImageFilter.MaxFilter(5)).filter(
-                    ImageFilter.GaussianBlur(4)
-                )
-                render_widget.selection_glows[number] = ImageChops.screen(mask, halo)
+        self._selection_preview = (
+            boxes,
+            view,
+            render_widget.selection_boxes,
+            render_widget.selection_glows,
+        )
         return image
 
     def decorate_image(self, render_widget, image, c2w):
         if render_widget.selection_boxes:
             canvas = Image.fromarray(image)
-            for number, glow in render_widget.selection_glows.items():
-                canvas = Image.composite(
-                    Image.new("RGB", canvas.size, box_color(number)), canvas, glow
-                )
+            for number, (region, glow) in render_widget.selection_glows.items():
+                canvas.paste(box_color(number), region, glow)
             draw = ImageDraw.Draw(canvas)
             for number, bounds in render_widget.selection_boxes.items():
                 color = box_color(number)
@@ -199,13 +235,15 @@ class TrackedWaterRecorderExtension(WaterRecorderExtension):
         swatch = QtWidgets.QLabel(toolbar)
         swatch.setFixedSize(12, 12)
         toolbar.addWidget(swatch)
+        box_label = QtWidgets.QLabel("Box", toolbar)
         number_input = BoxNumberInput(toolbar)
         number_input.setObjectName("boxNumber")
         number_input.setAccessibleName("Active box number")
-        number_input.setPrefix("Box ")
         number_input.setRange(1, _MAX_BOX_NUMBER)
         number_input.setValue(self.active_box)
         number_input.setKeyboardTracking(False)
+        box_label.setBuddy(number_input)
+        toolbar.addWidget(box_label)
         toolbar.addWidget(number_input)
 
         def set_active_box(number):

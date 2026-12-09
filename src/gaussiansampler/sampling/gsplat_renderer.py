@@ -75,9 +75,7 @@ class GsplatRenderer:
         )
         return image
 
-    def _rasterize_with_metadata(
-        self, c2w, K, width, height, bg_color, render_mode, indices=slice(None)
-    ):
+    def _rasterize_with_metadata(self, c2w, K, width, height, bg_color, render_mode):
         device = self.splats["means"].device
         c2w = torch.as_tensor(c2w, dtype=torch.float32, device=device)
         K = torch.as_tensor(K, dtype=torch.float32, device=device)
@@ -91,11 +89,11 @@ class GsplatRenderer:
         viewmat = c2w.inverse()
 
         render_out, alpha, metadata = rasterization(
-            self.splats["means"][indices],
-            self.quats_normalized[indices],
-            self.splats["scales"][indices].exp(),
-            self.splats["opacities"][indices].sigmoid(),
-            self.colors[indices],
+            self.splats["means"],
+            self.quats_normalized,
+            self.splats["scales"].exp(),
+            self.splats["opacities"].sigmoid(),
+            self.colors,
             viewmat[None],
             K[None],
             width,
