@@ -135,6 +135,8 @@ def run(renderer, args, extension=None):
     ``extension`` may customize camera initialization and frame rendering, and
     may contribute a settings menu and extra ``control_bindings`` rows.
     Render and decoration hooks receive a snapshot on the render worker.
+    An optional ``uses_background_color(context)`` reports whether changing the
+    background color would affect the rendered image.
     An optional ``frame_save_callback(context)`` returns a callable that
     receives the image path on a save worker after the image is written.
     """
@@ -488,6 +490,7 @@ def run(renderer, args, extension=None):
 
     frame_save_callback = getattr(extension, "frame_save_callback", None)
     frame_presented = getattr(extension, "frame_presented", None)
+    uses_background_color = getattr(extension, "uses_background_color", None)
 
     class RenderWorker(QtCore.QObject):
         render_requested = QtCore.Signal(object)
@@ -501,44 +504,40 @@ def run(renderer, args, extension=None):
                 self.render, QtCore.Qt.ConnectionType.QueuedConnection
             )
 
+        def _render_image(self, request, bg_color):
+            with torch.no_grad():
+                if extension is not None:
+                    image = extension.render(
+                        request["context"], request["c2w"], bg_color
+                    )
+                else:
+                    image = self.renderer.render(
+                        request["c2w"],
+                        request["K"],
+                        request["width"],
+                        request["height"],
+                        bg_color=bg_color,
+                    )
+            return (image.detach().cpu().numpy() * 255).astype(np.uint8)
+
         @QtCore.Slot(object)
         def render(self, request):
             try:
                 c2w = request["c2w"]
                 context = request["context"]
-                with torch.no_grad():
-                    if extension is not None:
-                        image = extension.render(context, c2w, request["mark_color"])
-                    else:
-                        image = self.renderer.render(
-                            c2w,
-                            request["K"],
-                            request["width"],
-                            request["height"],
-                            bg_color=request["mark_color"],
-                        )
-                image_np = (image.detach().cpu().numpy() * 255).astype(np.uint8)
+                image_np = self._render_image(request, request["mark_color"])
                 display_np = image_np.copy()
                 if extension is not None:
                     extension.decorate_image(context, display_np, c2w)
 
                 if request["unmarked_path"] is not None:
-                    with torch.no_grad():
-                        if extension is not None:
-                            unmarked = extension.render(
-                                context, c2w, request["unmarked_color"]
-                            )
-                        else:
-                            unmarked = self.renderer.render(
-                                c2w,
-                                request["K"],
-                                request["width"],
-                                request["height"],
-                                bg_color=request["unmarked_color"],
-                            )
-                    unmarked_np = (unmarked.detach().cpu().numpy() * 255).astype(
-                        np.uint8
-                    )
+                    unmarked_np = image_np
+                    if request["background_colors_differ"] and (
+                        uses_background_color is None or uses_background_color(context)
+                    ):
+                        unmarked_np = self._render_image(
+                            request, request["unmarked_color"]
+                        )
                     callbacks = (
                         (frame_save_callback(context),)
                         if frame_save_callback is not None
@@ -927,6 +926,10 @@ def run(renderer, args, extension=None):
                     "context": context,
                     "mark_color": self.mark_color,
                     "unmarked_color": self.unmarked_bg_color,
+                    "background_colors_differ": unmarked_path is not None
+                    and not np.array_equal(
+                        self.args.mark_color, self.args.unmarked_color
+                    ),
                     "marked_path": marked_path,
                     "unmarked_path": unmarked_path,
                 }
