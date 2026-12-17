@@ -20,9 +20,6 @@ class WaterRecorderExtension:
         )
         render_widget.show_cameras = False
 
-    def uses_background_color(self, render_widget):
-        return render_widget.render_mode == 0
-
     def render(self, render_widget, c2w, bg_color):
         renderer = render_widget.renderer
         mode = render_widget.render_mode

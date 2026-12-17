@@ -58,8 +58,7 @@ the PLY. Existing selections load into box 1. Each box has its own color in
 the preview, and **L** toggles the glow while keeping the box outlines.
 
 Recorded PNGs and single-frame captures use the scene's original colors and
-contain no glow or box. Each `XXX.png` gets an `XXX_box.json` beside it,
-including in both output folders when marked frames are enabled. The JSON
+contain no glow or box. Each `XXX.png` gets an `XXX_box.json` beside it. The JSON
 contains a `boxes` array with an `index` and inclusive `x_min`, `y_min`,
 `x_max`, and `y_max` pixel coordinates for each projected box. Coordinates
 are measured from the PNG's top-left corner and clipped to the image. The
@@ -71,6 +70,9 @@ To set defaults for the recorders, copy [recorder.example.conf](recorder.example
 to `recorder.conf` in the directory you run the command from. Edit it to set camera
 controls, resolution, recording FPS, and output settings. Command-line options
 override these defaults.
+
+The recorder saves one PNG per capture directly in `RECORD_DIR`. Existing
+configs can still contain the retired `MARK_COLOR` and `ENABLE_MARKED` settings.
 
 Run any command with `--help` for options.
 

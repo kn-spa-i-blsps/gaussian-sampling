@@ -3,8 +3,6 @@ import os
 import shlex
 from pathlib import Path
 
-from gaussiansampler.utils.colors import parse_color
-
 _RECORDER_CONFIG_TYPES = {
     "MOVE_SPEED": float,
     "INVERT_Y": "bool",
@@ -16,10 +14,9 @@ _RECORDER_CONFIG_TYPES = {
     "HEIGHT": int,
     "FOV": float,
     "WORKERS": int,
-    "MARK_COLOR": parse_color,
-    "ENABLE_MARKED": "bool",
     "WINDOW_SCALE": float,
 }
+_RETIRED_RECORDER_SETTINGS = {"MARK_COLOR", "ENABLE_MARKED"}
 
 
 def _parse_config_bool(value):
@@ -51,6 +48,8 @@ def load_recorder_config(path=None):
 
         key, raw_value = stripped.split("=", 1)
         key = key.strip().upper()
+        if key in _RETIRED_RECORDER_SETTINGS:
+            continue
         if key not in _RECORDER_CONFIG_TYPES:
             raise ValueError(f"{path}:{line_number}: unknown setting {key!r}")
 
@@ -146,18 +145,6 @@ def build_parser():
         type=int,
         default=config.get("WORKERS", 4),
         help="Number of worker threads for recording (config: WORKERS).",
-    )
-    parser.add_argument(
-        "--mark_color",
-        type=parse_color,
-        default=config.get("MARK_COLOR", (255, 0, 255)),
-        help="Color for marking recorded frames (RGB; config: MARK_COLOR).",
-    )
-    parser.add_argument(
-        "--enable_marked",
-        action=argparse.BooleanOptionalAction,
-        default=config.get("ENABLE_MARKED", True),
-        help="Save marked frames (config: ENABLE_MARKED).",
     )
     parser.add_argument(
         "--window_scale",
