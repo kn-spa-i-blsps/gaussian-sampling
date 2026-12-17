@@ -1,4 +1,4 @@
-# Gaussian Sampling & Water-Splatting Viewer
+# Gaussian Splat & Water-Splatting Viewer
 
 View Gaussian splats, render new images, and filter them by background color.
 The water viewer adds a learned underwater medium.
