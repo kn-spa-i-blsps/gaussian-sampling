@@ -1,7 +1,7 @@
 [project]
 name = "gaussiansampler"
 version = "0.0.1"
-description = "View Gaussian splats, record images, and score or filter them by background color."
+description = "View Gaussian splats, record images, and annotate underwater scenes."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache 2.0" }
@@ -13,7 +13,6 @@ dependencies = [
     "torch==2.12.1",
     "plyfile>=1.0.0",
     "pyside6>=6.7.0",
-    "pygame>=2.5.0",
     "gsplat==1.5.3",
     "nerfstudio",
 ]
@@ -25,8 +24,6 @@ water = [
 gs-record-water = "gaussiansampler.scripts.record_water:main"
 gs-water-box = "gaussiansampler.scripts.record_water_track:main"
 gs-record = "gaussiansampler.scripts.record:main"
-gs-filter = "gaussiansampler.scripts.filter:main"
-gs-score = "gaussiansampler.scripts.score:main"
 [build-system]
 requires = ["setuptools>=72.0.0,<=73.0.0"]
 build-backend = "setuptools.build_meta"

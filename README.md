@@ -1,6 +1,6 @@
 # Gaussian Splat & Water-Splatting Viewer
 
-View Gaussian splats, render new images, and filter them by background color.
+View Gaussian splats and record images from a free camera.
 The water viewer adds a learned underwater medium.
 
 ## Install
@@ -72,13 +72,6 @@ to `recorder.conf` in the directory you run the command from. Edit it to set cam
 controls, resolution, recording FPS, and output settings. Command-line options
 override these defaults.
 
-Score rendered images by how much background color they contain:
-
-```bash
-uv run gs-score /path/to/images
-```
-
-The default background color is magenta. Use `--mark_color` to change it.
 Run any command with `--help` for options.
 
 See [THIRD_PARTY_NOTICE.md](THIRD_PARTY_NOTICE.md) for attribution and research citations.
