@@ -154,24 +154,13 @@ def run(renderer, args, extension=None):
 
             layout = QtWidgets.QFormLayout(self)
 
-            marked_row = QtWidgets.QHBoxLayout()
-            self.marked_path_edit = QtWidgets.QLineEdit()
-            self.marked_browse_btn = QtWidgets.QPushButton("...")
-            self.marked_browse_btn.setFixedWidth(28)
-            marked_row.addWidget(self.marked_path_edit)
-            marked_row.addWidget(self.marked_browse_btn)
-            layout.addRow("Marked path:", marked_row)
-
-            unmarked_row = QtWidgets.QHBoxLayout()
-            self.unmarked_path_edit = QtWidgets.QLineEdit()
-            self.unmarked_browse_btn = QtWidgets.QPushButton("...")
-            self.unmarked_browse_btn.setFixedWidth(28)
-            unmarked_row.addWidget(self.unmarked_path_edit)
-            unmarked_row.addWidget(self.unmarked_browse_btn)
-            layout.addRow("Unmarked path:", unmarked_row)
-
-            self.enable_marked_checkbox = QtWidgets.QCheckBox()
-            layout.addRow("Enable marked:", self.enable_marked_checkbox)
+            output_row = QtWidgets.QHBoxLayout()
+            self.output_path_edit = QtWidgets.QLineEdit()
+            self.output_browse_btn = QtWidgets.QPushButton("...")
+            self.output_browse_btn.setFixedWidth(28)
+            output_row.addWidget(self.output_path_edit)
+            output_row.addWidget(self.output_browse_btn)
+            layout.addRow("Output path:", output_row)
 
             self.prefix_edit = QtWidgets.QLineEdit()
             layout.addRow("Prefix:", self.prefix_edit)
@@ -183,52 +172,31 @@ def run(renderer, args, extension=None):
 
             self.setLayout(layout)
 
-            self.marked_browse_btn.clicked.connect(self._browse_marked)
-            self.unmarked_browse_btn.clicked.connect(self._browse_unmarked)
-            self.marked_path_edit.editingFinished.connect(self._apply_marked_path)
-            self.unmarked_path_edit.editingFinished.connect(self._apply_unmarked_path)
+            self.output_browse_btn.clicked.connect(self._browse_output)
+            self.output_path_edit.editingFinished.connect(self._apply_output_path)
             self.prefix_edit.returnPressed.connect(self._apply_prefix)
             self.frame_idx_edit.returnPressed.connect(self._apply_frame_idx)
-            self.enable_marked_checkbox.stateChanged.connect(self._apply_enable_marked)
 
         def refresh_from_state(self):
             """Populate all fields with the render widget's current state."""
             rw = self.render_widget
-            self.marked_path_edit.setText(rw.args.marked_dir)
-            self.unmarked_path_edit.setText(rw.args.unmarked_dir)
-            self.enable_marked_checkbox.blockSignals(True)
-            self.enable_marked_checkbox.setChecked(rw.enable_marked)
-            self.enable_marked_checkbox.blockSignals(False)
+            self.output_path_edit.setText(rw.args.record_dir)
             self.prefix_edit.setText(rw.file_prefix)
             self.frame_idx_edit.setText(str(rw.frame_idx))
 
-        def _browse_marked(self):
-            start_dir = self.render_widget.args.marked_dir or os.getcwd()
+        def _browse_output(self):
+            start_dir = self.render_widget.args.record_dir or os.getcwd()
             path = QtWidgets.QFileDialog.getExistingDirectory(
-                self, "Select marked output directory", start_dir
+                self, "Select output directory", start_dir
             )
             if path:
-                self.marked_path_edit.setText(path)
-                self._apply_marked_path()
+                self.output_path_edit.setText(path)
+                self._apply_output_path()
 
-        def _browse_unmarked(self):
-            start_dir = self.render_widget.args.unmarked_dir or os.getcwd()
-            path = QtWidgets.QFileDialog.getExistingDirectory(
-                self, "Select unmarked output directory", start_dir
-            )
+        def _apply_output_path(self):
+            path = self.output_path_edit.text().strip()
             if path:
-                self.unmarked_path_edit.setText(path)
-                self._apply_unmarked_path()
-
-        def _apply_marked_path(self):
-            path = self.marked_path_edit.text().strip()
-            if path:
-                self.render_widget.set_marked_dir(path)
-
-        def _apply_unmarked_path(self):
-            path = self.unmarked_path_edit.text().strip()
-            if path:
-                self.render_widget.set_unmarked_dir(path)
+                self.render_widget.args.record_dir = path
 
         def _apply_prefix(self):
             prefix = self.prefix_edit.text().strip()
@@ -239,9 +207,6 @@ def run(renderer, args, extension=None):
             text = self.frame_idx_edit.text().strip()
             if text.isdigit():
                 self.render_widget.frame_idx = int(text)
-
-        def _apply_enable_marked(self, _state):
-            self.render_widget.enable_marked = self.enable_marked_checkbox.isChecked()
 
     class ControlsMenu(QtWidgets.QWidget):
         """A dropdown-style form for camera movement controls."""
@@ -353,14 +318,12 @@ def run(renderer, args, extension=None):
             outer.addWidget(subform_box)
 
             color_form = QtWidgets.QFormLayout()
-            marked_color_row, self.marked_color_edit, self.marked_color_picker = (
-                self._make_color_row()
-            )
-            color_form.addRow("Marked color:", marked_color_row)
-            unmarked_color_row, self.unmarked_color_edit, self.unmarked_color_picker = (
-                self._make_color_row()
-            )
-            color_form.addRow("Unmarked color:", unmarked_color_row)
+            (
+                background_color_row,
+                self.background_color_edit,
+                self.background_color_picker,
+            ) = self._make_color_row()
+            color_form.addRow("Background color:", background_color_row)
             outer.addLayout(color_form)
 
             self.setLayout(outer)
@@ -370,10 +333,10 @@ def run(renderer, args, extension=None):
             self.record_fps_edit.editingFinished.connect(self._apply_record_fps)
             self.render_fps_edit.editingFinished.connect(self._apply_render_fps)
             self.resolution_submit_btn.clicked.connect(self._apply_resolution)
-            self.marked_color_edit.returnPressed.connect(self._apply_marked_color)
-            self.unmarked_color_edit.returnPressed.connect(self._apply_unmarked_color)
-            self.marked_color_picker.clicked.connect(self._pick_marked_color)
-            self.unmarked_color_picker.clicked.connect(self._pick_unmarked_color)
+            self.background_color_edit.returnPressed.connect(
+                self._apply_background_color
+            )
+            self.background_color_picker.clicked.connect(self._pick_background_color)
 
         def _make_color_row(self):
             row = QtWidgets.QWidget()
@@ -387,13 +350,12 @@ def run(renderer, args, extension=None):
             layout.addWidget(picker)
             return row, edit, picker
 
-        def _pick_color(self, edit, apply):
-            try:
-                initial = QtGui.QColor(edit.text().strip())
-                if not initial.isValid():
-                    initial = QtGui.QColor("#FF00FF")
-            except (TypeError, ValueError):
-                initial = QtGui.QColor("#FF00FF")
+        def _pick_background_color(self):
+            initial = QtGui.QColor(self.background_color_edit.text().strip())
+            if not initial.isValid():
+                initial = QtGui.QColor(
+                    color_to_hex(self.render_widget.args.background_color)
+                )
 
             self._color_dialog_open = True
             self.render_widget.set_paused(True)
@@ -411,20 +373,14 @@ def run(renderer, args, extension=None):
             try:
                 if dialog.exec() == QtWidgets.QDialog.Accepted:
                     color = dialog.currentColor()
-                    edit.setText(color.name().upper())
-                    apply()
+                    self.background_color_edit.setText(color.name().upper())
+                    self._apply_background_color()
             finally:
                 self._color_dialog_open = False
                 # The popup is normally hidden when the dialog opens. If it
                 # remains visible, keep the viewer paused until it is closed.
                 if not self.isVisible():
                     self.render_widget.set_paused(False)
-
-        def _pick_marked_color(self):
-            self._pick_color(self.marked_color_edit, self._apply_marked_color)
-
-        def _pick_unmarked_color(self):
-            self._pick_color(self.unmarked_color_edit, self._apply_unmarked_color)
 
         def refresh_from_state(self):
             rw = self.render_widget
@@ -433,8 +389,7 @@ def run(renderer, args, extension=None):
             self.width_edit.setText(str(rw.args.width))
             self.height_edit.setText(str(rw.args.height))
             self.scale_edit.setText(str(rw.args.window_scale))
-            self.marked_color_edit.setText(color_to_hex(rw.args.mark_color))
-            self.unmarked_color_edit.setText(color_to_hex(rw.args.unmarked_color))
+            self.background_color_edit.setText(color_to_hex(rw.args.background_color))
 
         def _apply_record_fps(self):
             text = self.record_fps_edit.text().strip()
@@ -470,21 +425,13 @@ def run(renderer, args, extension=None):
                 return
             self.render_widget.set_resolution(width, height, scale)
 
-        def _apply_marked_color(self):
-            text = self.marked_color_edit.text().strip()
+        def _apply_background_color(self):
+            text = self.background_color_edit.text().strip()
             try:
                 color = parse_color(text)
             except ValueError:
                 return
-            self.render_widget.set_mark_color(color)
-
-        def _apply_unmarked_color(self):
-            text = self.unmarked_color_edit.text().strip()
-            try:
-                color = parse_color(text)
-            except ValueError:
-                return
-            self.render_widget.set_unmarked_color(color)
+            self.render_widget.set_background_color(color)
 
     frame_save_callback = getattr(extension, "frame_save_callback", None)
     frame_presented = getattr(extension, "frame_presented", None)
@@ -501,56 +448,39 @@ def run(renderer, args, extension=None):
                 self.render, QtCore.Qt.ConnectionType.QueuedConnection
             )
 
+        def _render_image(self, request, bg_color):
+            with torch.no_grad():
+                if extension is not None:
+                    image = extension.render(
+                        request["context"], request["c2w"], bg_color
+                    )
+                else:
+                    image = self.renderer.render(
+                        request["c2w"],
+                        request["K"],
+                        request["width"],
+                        request["height"],
+                        bg_color=bg_color,
+                    )
+            return (image.detach().cpu().numpy() * 255).astype(np.uint8)
+
         @QtCore.Slot(object)
         def render(self, request):
             try:
                 c2w = request["c2w"]
                 context = request["context"]
-                with torch.no_grad():
-                    if extension is not None:
-                        image = extension.render(context, c2w, request["mark_color"])
-                    else:
-                        image = self.renderer.render(
-                            c2w,
-                            request["K"],
-                            request["width"],
-                            request["height"],
-                            bg_color=request["mark_color"],
-                        )
-                image_np = (image.detach().cpu().numpy() * 255).astype(np.uint8)
+                image_np = self._render_image(request, request["background_color"])
                 display_np = image_np.copy()
                 if extension is not None:
                     extension.decorate_image(context, display_np, c2w)
 
-                if request["unmarked_path"] is not None:
-                    with torch.no_grad():
-                        if extension is not None:
-                            unmarked = extension.render(
-                                context, c2w, request["unmarked_color"]
-                            )
-                        else:
-                            unmarked = self.renderer.render(
-                                c2w,
-                                request["K"],
-                                request["width"],
-                                request["height"],
-                                bg_color=request["unmarked_color"],
-                            )
-                    unmarked_np = (unmarked.detach().cpu().numpy() * 255).astype(
-                        np.uint8
-                    )
+                if request["output_path"] is not None:
                     callbacks = (
                         (frame_save_callback(context),)
                         if frame_save_callback is not None
                         else ()
                     )
-                    if request["marked_path"] is not None:
-                        self.save_queue.put(
-                            (request["marked_path"], image_np, *callbacks)
-                        )
-                    self.save_queue.put(
-                        (request["unmarked_path"], unmarked_np, *callbacks)
-                    )
+                    self.save_queue.put((request["output_path"], image_np, *callbacks))
 
                 self.frame_ready.emit((display_np, context, None))
             except (RuntimeError, ValueError, TypeError) as error:
@@ -570,22 +500,11 @@ def run(renderer, args, extension=None):
             self.setFocusPolicy(QtCore.Qt.StrongFocus)
             self.setMinimumSize(1, 1)
 
-            # Output-related state (mirrors args.record_dir / args.mark_color
-            # but kept mutable and independent so the menus can update them
-            # live without needing to reach back through argparse).
-            self.enable_marked = getattr(args, "enable_marked", True)
-            self.args.marked_dir = os.path.join(args.record_dir, "marked")
-            self.args.unmarked_dir = (
-                os.path.join(args.record_dir, "unmarked")
-                if self.enable_marked
-                else args.record_dir
-            )
-            self.args.unmarked_color = (0, 0, 0)
+            self.args.background_color = (0, 0, 0)
             self.file_prefix = "image"
 
-            self.mark_color = self._make_color_tensor(args.mark_color, torch)
-            self.unmarked_bg_color = self._make_color_tensor(
-                self.args.unmarked_color, torch
+            self.background_color = self._make_color_tensor(
+                self.args.background_color, torch
             )
 
             self.zoom_factor = 1.0
@@ -633,12 +552,6 @@ def run(renderer, args, extension=None):
             )
 
         # -- live setters used by the menus ---------------------------------
-        def set_marked_dir(self, path):
-            self.args.marked_dir = path
-
-        def set_unmarked_dir(self, path):
-            self.args.unmarked_dir = path
-
         def set_record_fps(self, fps):
             self.args.record_fps = fps
             self.record_tick = 1.0 / fps
@@ -649,13 +562,9 @@ def run(renderer, args, extension=None):
             # turning very high target rates into a zero-interval busy timer.
             self.timer.start(max(1, round(1000 / fps)))
 
-        def set_mark_color(self, color):
-            self.args.mark_color = color
-            self.mark_color = self._make_color_tensor(color, torch)
-
-        def set_unmarked_color(self, color):
-            self.args.unmarked_color = color
-            self.unmarked_bg_color = self._make_color_tensor(color, torch)
+        def set_background_color(self, color):
+            self.args.background_color = color
+            self.background_color = self._make_color_tensor(color, torch)
 
         def set_resolution(self, width, height, scale):
             self.args.width = width
@@ -892,24 +801,17 @@ def run(renderer, args, extension=None):
                 take_photo = self.pending_photos > 0
                 frame_idx = self.frame_idx
                 prefix = self.file_prefix
-                marked_path = None
-                unmarked_path = None
+                output_path = None
                 if record_frame or take_photo:
                     if record_frame:
                         self.last_record_time = now
                     if take_photo:
                         self.pending_photos -= 1
                         self.photo_flash_started = time.monotonic()
-                    if self.enable_marked:
-                        marked_path = os.path.join(
-                            self.args.marked_dir, f"{prefix}{frame_idx:05d}.png"
-                        )
-                    unmarked_path = os.path.join(
-                        self.args.unmarked_dir, f"{prefix}{frame_idx:05d}.png"
+                    output_path = os.path.join(
+                        self.args.record_dir, f"{prefix}{frame_idx:05d}.png"
                     )
-                    if marked_path is not None:
-                        os.makedirs(self.args.marked_dir, exist_ok=True)
-                    os.makedirs(self.args.unmarked_dir, exist_ok=True)
+                    os.makedirs(self.args.record_dir, exist_ok=True)
                     self.frame_idx += 1
 
                 context = SimpleNamespace(
@@ -925,10 +827,8 @@ def run(renderer, args, extension=None):
                     "width": width,
                     "height": height,
                     "context": context,
-                    "mark_color": self.mark_color,
-                    "unmarked_color": self.unmarked_bg_color,
-                    "marked_path": marked_path,
-                    "unmarked_path": unmarked_path,
+                    "output_path": output_path,
+                    "background_color": self.background_color,
                 }
                 self.render_pending = True
                 self.render_worker.render_requested.emit(request)

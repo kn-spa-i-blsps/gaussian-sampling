@@ -136,10 +136,7 @@ class TrackedWaterRecorderExtension(WaterRecorderExtension):
     def render(self, render_widget, c2w, bg_color):
         renderer = render_widget.renderer
         image = super().render(render_widget, c2w, bg_color)
-        if hasattr(render_widget, "projection"):
-            return image
 
-        # The preview and both saved versions share the first pass's boxes.
         projection = None if render_widget.render_mode == 1 else renderer.projection
         render_widget.projection = projection
         render_widget.selection_boxes = {}

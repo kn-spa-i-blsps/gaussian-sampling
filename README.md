@@ -1,6 +1,6 @@
-# Gaussian Sampling & Water-Splatting Viewer
+# Gaussian Splat & Water-Splatting Viewer
 
-View Gaussian splats, render new images, and filter them by background color.
+View Gaussian splats and record images from a free camera.
 The water viewer adds a learned underwater medium.
 
 ## Install
@@ -58,8 +58,7 @@ the PLY. Existing selections load into box 1. Each box has its own color in
 the preview, and **L** toggles the glow while keeping the box outlines.
 
 Recorded PNGs and single-frame captures use the scene's original colors and
-contain no glow or box. Each `XXX.png` gets an `XXX_box.json` beside it,
-including in both output folders when marked frames are enabled. The JSON
+contain no glow or box. Each `XXX.png` gets an `XXX_box.json` beside it. The JSON
 contains a `boxes` array with an `index` and inclusive `x_min`, `y_min`,
 `x_max`, and `y_max` pixel coordinates for each projected box. Coordinates
 are measured from the PNG's top-left corner and clipped to the image. The
@@ -72,13 +71,9 @@ to `recorder.conf` in the directory you run the command from. Edit it to set cam
 controls, resolution, recording FPS, and output settings. Command-line options
 override these defaults.
 
-Score rendered images by how much background color they contain:
+The recorder saves one PNG per capture directly in `RECORD_DIR`. Existing
+configs can still contain the retired `MARK_COLOR` and `ENABLE_MARKED` settings.
 
-```bash
-uv run gs-score /path/to/images
-```
-
-The default background color is magenta. Use `--mark_color` to change it.
 Run any command with `--help` for options.
 
 See [THIRD_PARTY_NOTICE.md](THIRD_PARTY_NOTICE.md) for attribution and research citations.

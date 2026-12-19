@@ -1,9 +1,8 @@
 import argparse
+import math
 import os
 import shlex
 from pathlib import Path
-
-from gaussiansampler.utils.colors import parse_color
 
 _RECORDER_CONFIG_TYPES = {
     "MOVE_SPEED": float,
@@ -16,10 +15,9 @@ _RECORDER_CONFIG_TYPES = {
     "HEIGHT": int,
     "FOV": float,
     "WORKERS": int,
-    "MARK_COLOR": parse_color,
-    "ENABLE_MARKED": "bool",
     "WINDOW_SCALE": float,
 }
+_RETIRED_RECORDER_SETTINGS = {"MARK_COLOR", "ENABLE_MARKED"}
 
 
 def _parse_config_bool(value):
@@ -51,6 +49,8 @@ def load_recorder_config(path=None):
 
         key, raw_value = stripped.split("=", 1)
         key = key.strip().upper()
+        if key in _RETIRED_RECORDER_SETTINGS:
+            continue
         if key not in _RECORDER_CONFIG_TYPES:
             raise ValueError(f"{path}:{line_number}: unknown setting {key!r}")
 
@@ -148,18 +148,6 @@ def build_parser():
         help="Number of worker threads for recording (config: WORKERS).",
     )
     parser.add_argument(
-        "--mark_color",
-        type=parse_color,
-        default=config.get("MARK_COLOR", (255, 0, 255)),
-        help="Color for marking recorded frames (RGB; config: MARK_COLOR).",
-    )
-    parser.add_argument(
-        "--enable_marked",
-        action=argparse.BooleanOptionalAction,
-        default=config.get("ENABLE_MARKED", True),
-        help="Save marked frames (config: ENABLE_MARKED).",
-    )
-    parser.add_argument(
         "--window_scale",
         type=float,
         default=config.get("WINDOW_SCALE", 1.0),
@@ -197,6 +185,12 @@ def main(argv=None, *, renderer_factory=None, recorder_extension=None):
     if args.render_fps <= 0:
         print(f"Error: render FPS must be positive: {args.render_fps}")
         sys.exit(1)
+
+    if not math.isfinite(args.record_fps) or args.record_fps <= 0:
+        parser.error(f"record FPS must be finite and positive (got {args.record_fps})")
+
+    if args.workers <= 0:
+        parser.error(f"worker count must be at least 1 (got {args.workers})")
 
     if os.path.isdir(args.splat_path):
         args.splat_path = os.path.join(args.splat_path, "splat.ply")
