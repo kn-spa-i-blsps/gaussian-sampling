@@ -1,4 +1,5 @@
 import argparse
+import math
 import os
 import shlex
 from pathlib import Path
@@ -184,6 +185,12 @@ def main(argv=None, *, renderer_factory=None, recorder_extension=None):
     if args.render_fps <= 0:
         print(f"Error: render FPS must be positive: {args.render_fps}")
         sys.exit(1)
+
+    if not math.isfinite(args.record_fps) or args.record_fps <= 0:
+        parser.error(f"record FPS must be finite and positive (got {args.record_fps})")
+
+    if args.workers <= 0:
+        parser.error(f"worker count must be at least 1 (got {args.workers})")
 
     if os.path.isdir(args.splat_path):
         args.splat_path = os.path.join(args.splat_path, "splat.ply")
