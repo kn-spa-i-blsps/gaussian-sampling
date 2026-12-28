@@ -24,6 +24,8 @@ water = [
 gs-record-water = "gaussiansampler.scripts.record_water:main"
 gs-water-box = "gaussiansampler.scripts.record_water_track:main"
 gs-record = "gaussiansampler.scripts.record:main"
+gs-serve = "gaussiansampler.scripts.serve:main"
+gs-pull-selections = "gaussiansampler.scripts.pull_selections:main"
 [build-system]
 requires = ["setuptools>=72.0.0,<=73.0.0"]
 build-backend = "setuptools.build_meta"

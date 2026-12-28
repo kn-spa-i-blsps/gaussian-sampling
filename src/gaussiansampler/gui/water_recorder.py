@@ -3,6 +3,12 @@
 import numpy as np
 
 
+def has_water(renderer):
+    return getattr(
+        renderer, "has_water", getattr(renderer, "water_renderer", None) is not None
+    )
+
+
 class WaterRecorderExtension:
     """Inject water rendering controls without forking the recorder."""
 
@@ -15,9 +21,7 @@ class WaterRecorderExtension:
         render_widget.R = c2w[:3, :3].astype(np.float32)
         render_widget.center_target = center
         render_widget.orbit_radius = radius
-        render_widget.render_mode = (
-            2 if render_widget.renderer.water_renderer is not None else 0
-        )
+        render_widget.render_mode = 2 if has_water(render_widget.renderer) else 0
         render_widget.show_cameras = False
 
     def render(self, render_widget, c2w, bg_color):
@@ -81,7 +85,7 @@ class WaterRecorderExtension:
                 layout.addRow("Show COLMAP cameras:", self.cameras_checkbox)
 
             def _set_mode(self, index):
-                if index and self.render_widget.renderer.water_renderer is None:
+                if index and not has_water(self.render_widget.renderer):
                     print(
                         "Water rendering requires a .ckpt file next to the splat file."
                     )
