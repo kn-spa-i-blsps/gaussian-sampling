@@ -136,3 +136,49 @@ class GsplatRenderer:
             normal = -normal
 
         return normal
+
+    def get_centered_c2w(self):
+        """
+        Calculates the camera's starting position. Uses the first Colmap camera loaded.
+        """
+        means = self.splats["means"]
+
+        center = torch.mean(means, dim=0).cpu().numpy()
+        dists = torch.norm(means - torch.tensor(center, device=means.device), dim=-1)
+        radius = torch.quantile(dists, 0.75).item() * 2.0
+
+        if radius < 0.1:
+            radius = 1.0
+
+        if len(getattr(self, "dataset_cameras", ())):
+            cam_pos = np.array(self.dataset_cameras[0])
+        else:
+            cam_pos = center + np.array([0.0, -radius * 0.2, -radius])
+
+        forward = center - cam_pos
+
+        norm_forward = np.linalg.norm(forward)
+        if norm_forward < 1e-6:
+            forward = np.array([0.0, 0.0, 1.0])
+        else:
+            forward = forward / norm_forward
+
+        up_approx = np.array([0.0, -1.0, 0.0])
+
+        right = np.cross(forward, up_approx)
+        norm_right = np.linalg.norm(right)
+        if norm_right < 1e-6:
+            right = np.array([1.0, 0.0, 0.0])
+        else:
+            right = right / norm_right
+
+        up_true = np.cross(right, forward)
+        up_true = up_true / np.linalg.norm(up_true)
+
+        c2w = np.eye(4, dtype=np.float32)
+        c2w[:3, 0] = right
+        c2w[:3, 1] = up_true
+        c2w[:3, 2] = forward
+        c2w[:3, 3] = cam_pos
+
+        return c2w, center, radius

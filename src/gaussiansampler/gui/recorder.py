@@ -142,7 +142,9 @@ def run(renderer, args, extension=None):
     import queue
     import threading
 
-    import torch
+    remote = getattr(args, "remote", None) is not None
+    if not remote:
+        import torch
     from PySide6 import QtCore, QtGui, QtWidgets
 
     class OutputMenu(QtWidgets.QWidget):
@@ -449,6 +451,10 @@ def run(renderer, args, extension=None):
             )
 
         def _render_image(self, request, bg_color):
+            if remote:
+                image, metadata = self.renderer.render_frame(request)
+                request["context"].box_metadata = metadata
+                return image
             with torch.no_grad():
                 if extension is not None:
                     image = extension.render(
@@ -503,9 +509,7 @@ def run(renderer, args, extension=None):
             self.args.background_color = (0, 0, 0)
             self.file_prefix = "image"
 
-            self.background_color = self._make_color_tensor(
-                self.args.background_color, torch
-            )
+            self.background_color = self._render_background(self.args.background_color)
 
             self.zoom_factor = 1.0
             self.target_zoom_factor = 1.0
@@ -516,6 +520,10 @@ def run(renderer, args, extension=None):
 
             if extension is not None:
                 extension.initialize(self)
+            elif remote:
+                c2w, _, _ = renderer.get_centered_c2w()
+                self.position = c2w[:3, 3].copy()
+                self.R = c2w[:3, :3].copy()
 
             self.pressed_keys = set()
             self.dragging = False
@@ -544,8 +552,9 @@ def run(renderer, args, extension=None):
             self.timer.timeout.connect(self.on_tick)
             self.set_render_fps(args.render_fps)
 
-        @staticmethod
-        def _make_color_tensor(color, torch):
+        def _render_background(self, color):
+            if remote:
+                return color
             return (
                 torch.tensor(color, device="cuda", dtype=torch.float32).unsqueeze(0)
                 / 255.0
@@ -564,7 +573,7 @@ def run(renderer, args, extension=None):
 
         def set_background_color(self, color):
             self.args.background_color = color
-            self.background_color = self._make_color_tensor(color, torch)
+            self.background_color = self._render_background(color)
 
         def set_resolution(self, width, height, scale):
             self.args.width = width

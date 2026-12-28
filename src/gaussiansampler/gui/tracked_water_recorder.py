@@ -1,19 +1,20 @@
 """Persistent Gaussian selection for the water recorder."""
 
-import hashlib
 import json
 from colorsys import hsv_to_rgb
 from functools import partial
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 import numpy as np
-import torch
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from gaussiansampler.gui.water_recorder import WaterRecorderExtension
+from gaussiansampler.sampling.box_selections import (
+    MAX_BOX_NUMBER,
+    SelectionFile,
+    frame_box_metadata,
+)
 
-_MAX_BOX_NUMBER = 2_147_483_647
 _BOX_COLORS = (
     (56, 240, 78),  # Green
     (255, 139, 34),  # Orange
@@ -51,6 +52,48 @@ def _selection_glow(alpha, origin, frame_size):
     return (left, top, right, bottom), ImageChops.screen(mask, halo)
 
 
+def draw_boxes(image, boxes, glows):
+    if boxes:
+        canvas = Image.fromarray(image)
+        for number, (region, glow) in glows.items():
+            canvas.paste(box_color(number), region, glow)
+        draw = ImageDraw.Draw(canvas)
+        for number, bounds in boxes.items():
+            color = box_color(number)
+            draw.rectangle(bounds, outline=color)
+            draw.text(
+                (bounds[0] + 2, bounds[1] + 2),
+                str(number),
+                fill=color,
+                stroke_width=1,
+                stroke_fill=(0, 0, 0),
+            )
+        image[:] = np.asarray(canvas)
+
+
+def save_frame_boxes(path, *, metadata):
+    image_path = Path(path)
+    sidecar = image_path.with_name(f"{image_path.stem}_box.json")
+    sidecar.write_text(json.dumps(metadata) + "\n", encoding="utf-8")
+
+
+class RemoteBoxRecorderExtension(WaterRecorderExtension):
+    window_title = "Remote Underwater Gaussian Splat Tracker"
+
+    def decorate_image(self, render_widget, image, c2w):
+        boxes = {
+            box["index"]: tuple(
+                box[key] for key in ("x_min", "y_min", "x_max", "y_max")
+            )
+            for box in render_widget.box_metadata["boxes"]
+        }
+        draw_boxes(image, boxes, {})
+        super().decorate_image(render_widget, image, c2w)
+
+    def frame_save_callback(self, render_widget):
+        return partial(save_frame_boxes, metadata=render_widget.box_metadata)
+
+
 class TrackedWaterRecorderExtension(WaterRecorderExtension):
     window_title = "Underwater Gaussian Splat Tracker"
     paint_key = "F"
@@ -69,71 +112,21 @@ class TrackedWaterRecorderExtension(WaterRecorderExtension):
     def initialize(self, render_widget):
         super().initialize(render_widget)
         ply_path = Path(render_widget.args.splat_path)
-        self.selection_path = ply_path.with_suffix(ply_path.suffix + ".selections.json")
         self.displayed_projection = None
         self.glow_enabled = True
         self._selection_preview = None
         self.active_box = 1
         try:
-            digest = hashlib.sha256()
-            with ply_path.open("rb") as ply:
-                for chunk in iter(lambda: ply.read(1024 * 1024), b""):
-                    digest.update(chunk)
-            self.ply_digest = digest.hexdigest()
-            self.boxes = self._load_boxes(len(render_widget.renderer.colors))
+            self.selections = SelectionFile(
+                ply_path, len(render_widget.renderer.colors)
+            )
+            self.boxes = self.selections.read()
         except (OSError, TypeError, ValueError) as error:
             raise SystemExit(f"Could not load Gaussian selections: {error}") from error
 
-    def _load_boxes(self, gaussian_count):
-        try:
-            data = json.loads(self.selection_path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return {}
-        if not isinstance(data, dict) or data.get("ply_sha256") != self.ply_digest:
-            raise ValueError(f"{self.selection_path} does not match the loaded PLY")
-        raw_boxes = data.get("boxes", {"1": data.get("selected_ids")})
-        if not isinstance(raw_boxes, dict):
-            raise TypeError(f"{self.selection_path} contains invalid boxes")
-
-        boxes = {}
-        assigned = set()
-        for key, ids in raw_boxes.items():
-            number = int(key)
-            if str(number) != key or not 1 <= number <= _MAX_BOX_NUMBER:
-                raise ValueError(
-                    f"{self.selection_path} contains invalid box number {key!r}"
-                )
-            if not isinstance(ids, list) or any(
-                type(index) is not int or not 0 <= index < gaussian_count
-                for index in ids
-            ):
-                raise ValueError(f"{self.selection_path} contains invalid Gaussian IDs")
-            if assigned.intersection(ids):
-                raise ValueError(
-                    f"{self.selection_path} assigns a Gaussian to multiple boxes"
-                )
-            if ids:
-                boxes[number] = tuple(sorted(set(ids)))
-                assigned.update(ids)
-        return boxes
-
-    def _save_boxes(self, boxes):
-        path = self.selection_path
-        data = {"ply_sha256": self.ply_digest, "boxes": dict(sorted(boxes.items()))}
-        temporary_path = None
-        try:
-            with NamedTemporaryFile(
-                mode="w", encoding="utf-8", dir=path.parent, delete=False
-            ) as file:
-                temporary_path = Path(file.name)
-                json.dump(data, file, indent=2)
-                file.write("\n")
-            temporary_path.replace(path)
-        finally:
-            if temporary_path is not None:
-                temporary_path.unlink(missing_ok=True)
-
     def render(self, render_widget, c2w, bg_color):
+        import torch
+
         renderer = render_widget.renderer
         image = super().render(render_widget, c2w, bg_color)
 
@@ -175,42 +168,13 @@ class TrackedWaterRecorderExtension(WaterRecorderExtension):
         return image
 
     def decorate_image(self, render_widget, image, c2w):
-        if render_widget.selection_boxes:
-            canvas = Image.fromarray(image)
-            for number, (region, glow) in render_widget.selection_glows.items():
-                canvas.paste(box_color(number), region, glow)
-            draw = ImageDraw.Draw(canvas)
-            for number, bounds in render_widget.selection_boxes.items():
-                color = box_color(number)
-                draw.rectangle(bounds, outline=color)
-                draw.text(
-                    (bounds[0] + 2, bounds[1] + 2),
-                    str(number),
-                    fill=color,
-                    stroke_width=1,
-                    stroke_fill=(0, 0, 0),
-                )
-            image[:] = np.asarray(canvas)
+        draw_boxes(image, render_widget.selection_boxes, render_widget.selection_glows)
         super().decorate_image(render_widget, image, c2w)
 
     def frame_save_callback(self, render_widget):
-        return partial(self._save_frame_boxes, boxes=render_widget.selection_boxes)
-
-    @staticmethod
-    def _save_frame_boxes(path, *, boxes):
-        image_path = Path(path)
-        sidecar = image_path.with_name(f"{image_path.stem}_box.json")
-        coordinates = {
-            number: dict(zip(("x_min", "y_min", "x_max", "y_max"), bounds))
-            for number, bounds in boxes.items()
-        }
-        metadata = {
-            "box": next(iter(coordinates.values())) if len(coordinates) == 1 else None,
-            "boxes": [
-                {"index": number, **bounds} for number, bounds in coordinates.items()
-            ],
-        }
-        sidecar.write_text(json.dumps(metadata) + "\n", encoding="utf-8")
+        return partial(
+            save_frame_boxes, metadata=frame_box_metadata(render_widget.selection_boxes)
+        )
 
     def frame_presented(self, render_widget):
         self.displayed_projection = render_widget.projection
@@ -236,7 +200,7 @@ class TrackedWaterRecorderExtension(WaterRecorderExtension):
         number_input = BoxNumberInput(toolbar)
         number_input.setObjectName("boxNumber")
         number_input.setAccessibleName("Active box number")
-        number_input.setRange(1, _MAX_BOX_NUMBER)
+        number_input.setRange(1, MAX_BOX_NUMBER)
         number_input.setValue(self.active_box)
         number_input.setKeyboardTracking(False)
         box_label.setBuddy(number_input)
@@ -316,7 +280,7 @@ class TrackedWaterRecorderExtension(WaterRecorderExtension):
             else:
                 boxes[number] = tuple(item for item in selected if item != index)
             try:
-                self._save_boxes(boxes)
+                self.selections.write(boxes)
             except OSError as error:
                 QtWidgets.QMessageBox.warning(
                     parent, "Could not save selections", str(error)

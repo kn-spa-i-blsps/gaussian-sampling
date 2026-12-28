@@ -13,5 +13,10 @@ def main(argv=None):
     return record_main(
         argv,
         renderer_factory=create_water_renderer,
+        remote_kind="water",
         recorder_extension=WaterRecorderExtension(),
     )
+
+
+if __name__ == "__main__":
+    main()

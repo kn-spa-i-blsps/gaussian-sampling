@@ -13,6 +13,7 @@ def main(argv=None):
     return record_main(
         argv,
         renderer_factory=create_renderer,
+        remote_kind="box",
         recorder_extension=TrackedWaterRecorderExtension(),
     )
 

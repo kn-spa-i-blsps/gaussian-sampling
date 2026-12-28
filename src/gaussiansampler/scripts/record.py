@@ -83,8 +83,9 @@ def build_parser():
     parser.add_argument(
         "splat_path",
         type=str,
-        help="Path to a .ply file or a directory containing splat.ply.",
+        help="Local PLY path or scene directory, or a scene name with --remote.",
     )
+    parser.add_argument("--remote", metavar="URL", help="Render on a gs-serve host.")
     parser.add_argument(
         "--move_speed",
         type=float,
@@ -161,7 +162,9 @@ def build_parser():
     return parser
 
 
-def main(argv=None, *, renderer_factory=None, recorder_extension=None):
+def main(
+    argv=None, *, renderer_factory=None, recorder_extension=None, remote_kind="splat"
+):
     """Run the recorder, optionally replacing its renderer and GUI extension.
 
     Water-Splatting uses these two extension points so it inherits the complete
@@ -192,6 +195,23 @@ def main(argv=None, *, renderer_factory=None, recorder_extension=None):
     if args.workers <= 0:
         parser.error(f"worker count must be at least 1 (got {args.workers})")
 
+    from gaussiansampler.gui import recorder
+
+    if args.remote is not None:
+        from gaussiansampler.sampling.remote_renderer import RemoteError, RemoteRenderer
+
+        try:
+            renderer = RemoteRenderer(args.remote, args.splat_path, remote_kind)
+        except (RemoteError, ValueError) as error:
+            parser.exit(1, f"{error}\n")
+        if remote_kind == "box":
+            from gaussiansampler.gui.tracked_water_recorder import (
+                RemoteBoxRecorderExtension,
+            )
+
+            recorder_extension = RemoteBoxRecorderExtension()
+        return recorder.run(renderer, args, extension=recorder_extension)
+
     if os.path.isdir(args.splat_path):
         args.splat_path = os.path.join(args.splat_path, "splat.ply")
 
@@ -204,7 +224,9 @@ def main(argv=None, *, renderer_factory=None, recorder_extension=None):
 
         renderer_factory = GsplatRenderer
 
-    from gaussiansampler.gui import recorder
-
     renderer = renderer_factory(args.splat_path)
     recorder.run(renderer, args, extension=recorder_extension)
+
+
+if __name__ == "__main__":
+    main()
