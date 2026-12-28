@@ -115,6 +115,15 @@ box recorder to edit Gaussian selections interactively. The GPU host shares
 one active scene and renderer across clients. If another recorder switches
 it, restart your recorder to request your scene again.
 
+Remote preview sizes its in-flight window from the current preview FPS and a
+smoothed estimate of frame response time, including transfer and rendering.
+It allows extra room for jitter and displays the newest frame received. The
+recorder uses JPEG for previews and PNG for saved frames. If the GPU worker
+is busy, the server can drop a preview with HTTP 429. The client slows down
+when drops are sustained and gradually returns to the configured render FPS.
+Recording and single-frame captures wait for the GPU worker and save locally.
+The top-right FPS readout counts frames displayed in the last two seconds.
+
 Download a saved selection file independently of the active scene:
 
 ```bash

@@ -19,11 +19,14 @@ menu pauses rendering and recording until it is closed.
 import math
 import os
 import time
+from collections import deque
 from types import SimpleNamespace
 
 import numpy as np
 
 from gaussiansampler.utils.colors import parse_color
+
+DISPLAY_FPS_WINDOW = 2.0
 
 
 def build_K(width, height, fov_deg):
@@ -143,7 +146,14 @@ def run(renderer, args, extension=None):
     import threading
 
     remote = getattr(args, "remote", None) is not None
-    if not remote:
+    if remote:
+        from concurrent.futures import ThreadPoolExecutor
+
+        from gaussiansampler.sampling.remote_renderer import (
+            MAX_PREVIEW_IN_FLIGHT,
+            PreviewPacer,
+        )
+    else:
         import torch
     from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -452,7 +462,9 @@ def run(renderer, args, extension=None):
 
         def _render_image(self, request, bg_color):
             if remote:
+                started = time.monotonic()
                 image, metadata = self.renderer.render_frame(request)
+                request["response_time"] = time.monotonic() - started
                 request["context"].box_metadata = metadata
                 return image
             with torch.no_grad():
@@ -488,10 +500,9 @@ def run(renderer, args, extension=None):
                     )
                     self.save_queue.put((request["output_path"], image_np, *callbacks))
 
-                self.frame_ready.emit((display_np, context, None))
+                self.frame_ready.emit((display_np, context, None, request))
             except (RuntimeError, ValueError, TypeError) as error:
-                message = f"{type(error).__name__}: {error}"
-                self.frame_ready.emit((None, None, message))
+                self.frame_ready.emit((None, None, error, request))
 
     class RenderWidget(QtWidgets.QWidget):
         """Owns camera state and UI input; renders asynchronously."""
@@ -538,15 +549,31 @@ def run(renderer, args, extension=None):
             self.last_record_time = time.monotonic()
 
             self._current_qimage = None
+            self._new_frame_to_paint = False
+            self._painted_frames = deque()
+            self._fps_refresh_at = 0.0
             self._last_tick_time = time.monotonic()
 
             self.render_pending = False
-            self.render_thread = QtCore.QThread(self)
             self.render_worker = RenderWorker(renderer, save_queue)
-            self.render_worker.moveToThread(self.render_thread)
-            self.render_worker.frame_ready.connect(self._on_render_finished)
-            self.render_thread.finished.connect(self.render_worker.deleteLater)
-            self.render_thread.start()
+            self.render_worker.frame_ready.connect(
+                self._on_render_finished, QtCore.Qt.ConnectionType.QueuedConnection
+            )
+            if remote:
+                # The pacer limits previews independently of the capture slot.
+                self.render_pool = ThreadPoolExecutor(
+                    max_workers=MAX_PREVIEW_IN_FLIGHT + 1
+                )
+                self.preview_pending = 0
+                self.preview_pacer = PreviewPacer(args.render_fps)
+                self.request_sequence = 0
+                self.displayed_sequence = -1
+                self.last_remote_error = None
+            else:
+                self.render_thread = QtCore.QThread(self)
+                self.render_worker.moveToThread(self.render_thread)
+                self.render_thread.finished.connect(self.render_worker.deleteLater)
+                self.render_thread.start()
 
             self.timer = QtCore.QTimer(self)
             self.timer.timeout.connect(self.on_tick)
@@ -569,7 +596,11 @@ def run(renderer, args, extension=None):
             self.args.render_fps = fps
             # QTimer accepts a millisecond interval.  A minimum of one avoids
             # turning very high target rates into a zero-interval busy timer.
-            self.timer.start(max(1, round(1000 / fps)))
+            interval = max(1, round(1000 / fps))
+            if remote:
+                self.preview_pacer.set_target(fps)
+                interval = min(4, interval)
+            self.timer.start(interval)
 
         def set_background_color(self, color):
             self.args.background_color = color
@@ -615,21 +646,42 @@ def run(renderer, args, extension=None):
 
         # -- pause control ----------------------------------------------------
         def _on_render_finished(self, result):
-            self.render_pending = False
-            image_np, context, error = result
+            image_np, context, error, request = result
+            preview = remote and request["output_path"] is None
+            if preview:
+                self.preview_pending -= 1
+                if getattr(error, "status", None) == 429:
+                    self.preview_pacer.busy()
+                    return
+                if error is None:
+                    self.preview_pacer.observe_response(request["response_time"])
+            else:
+                self.render_pending = False
             if error is not None:
-                print("Render failed:")
-                print(error)
+                message = f"{type(error).__name__}: {error}"
+                if not preview or message != self.last_remote_error:
+                    print(f"Render failed: {message}")
+                if preview:
+                    self.last_remote_error = message
                 return
+            if remote:
+                self.last_remote_error = None
+                if request["sequence"] <= self.displayed_sequence:
+                    return
+                self.displayed_sequence = request["sequence"]
             self._current_qimage = self._to_qimage(image_np)
+            self._new_frame_to_paint = True
             if frame_presented is not None:
                 frame_presented(context)
             self.update()
 
         def shutdown(self):
             self.timer.stop()
-            self.render_thread.quit()
-            self.render_thread.wait()
+            if remote:
+                self.render_pool.shutdown()
+            else:
+                self.render_thread.quit()
+                self.render_thread.wait()
 
         def set_paused(self, paused):
             """Pausing stops the render/recording tick but keeps the last
@@ -757,10 +809,12 @@ def run(renderer, args, extension=None):
 
         # -- render loop ------------------------------------------------
         def on_tick(self):
+            now = time.monotonic()
             if self.paused:
+                if self._painted_frames and now >= self._fps_refresh_at:
+                    self.update()
                 return
 
-            now = time.monotonic()
             # A delayed UI callback must not integrate the entire stall as
             # movement. Reset the baseline even when the elapsed time is capped.
             dt = min(max(now - self._last_tick_time, 0.0), 0.1)
@@ -799,19 +853,25 @@ def run(renderer, args, extension=None):
             if norm > 0:
                 self.position += (move / norm) * self.args.move_speed * dt
 
-            if not self.render_pending:
+            record_frame = (
+                self.recording and now - self.last_record_time >= self.record_tick
+            )
+            take_photo = self.pending_photos > 0
+            save_frame = record_frame or take_photo
+            can_render = not self.render_pending
+            if remote and not save_frame:
+                can_render = can_render and self.preview_pacer.ready(
+                    now, self.preview_pending
+                )
+            if can_render:
                 c2w = build_c2w(self.position, self.R)
                 K = self.K.copy()
                 width = self.args.width
                 height = self.args.height
-                record_frame = (
-                    self.recording and now - self.last_record_time >= self.record_tick
-                )
-                take_photo = self.pending_photos > 0
                 frame_idx = self.frame_idx
                 prefix = self.file_prefix
                 output_path = None
-                if record_frame or take_photo:
+                if save_frame:
                     if record_frame:
                         self.last_record_time = now
                     if take_photo:
@@ -839,8 +899,18 @@ def run(renderer, args, extension=None):
                     "output_path": output_path,
                     "background_color": self.background_color,
                 }
-                self.render_pending = True
-                self.render_worker.render_requested.emit(request)
+                if remote:
+                    request["sequence"] = self.request_sequence
+                    self.request_sequence += 1
+                    if save_frame:
+                        self.render_pending = True
+                    else:
+                        self.preview_pending += 1
+                        self.preview_pacer.sent(now)
+                    self.render_pool.submit(self.render_worker.render, request)
+                else:
+                    self.render_pending = True
+                    self.render_worker.render_requested.emit(request)
 
             self.update()
 
@@ -854,14 +924,24 @@ def run(renderer, args, extension=None):
             return qimg.copy()
 
         def paintEvent(self, event):
+            now = time.monotonic()
             painter = QtGui.QPainter(self)
             painter.fillRect(self.rect(), QtGui.QColor(30, 30, 30))
             if self._current_qimage is not None:
                 render_w, render_h, offset_x, offset_y = self._render_rect()
                 target = QtCore.QRectF(offset_x, offset_y, render_w, render_h)
                 painter.drawImage(target, self._current_qimage)
+                if self._new_frame_to_paint:
+                    self._painted_frames.append(now)
+                    self._new_frame_to_paint = False
+            while (
+                self._painted_frames
+                and self._painted_frames[0] <= now - DISPLAY_FPS_WINDOW
+            ):
+                self._painted_frames.popleft()
+            self._fps_refresh_at = now + 0.25
             if self.photo_flash_started is not None:
-                elapsed = time.monotonic() - self.photo_flash_started
+                elapsed = now - self.photo_flash_started
                 if elapsed < 0.3:
                     alpha = int(35 * (1 - elapsed / 0.3))
                     painter.fillRect(self.rect(), QtGui.QColor(255, 255, 255, alpha))
@@ -881,6 +961,14 @@ def run(renderer, args, extension=None):
             margin = 12
             padding_x = 8
             padding_y = 4
+            fps_text = f"{len(self._painted_frames) / DISPLAY_FPS_WINDOW:.1f} FPS"
+            fps_size = painter.fontMetrics().size(0, fps_text)
+            fps_badge = QtCore.QRectF(
+                self.width() - fps_size.width() - 2 * padding_x - margin,
+                margin,
+                fps_size.width() + 2 * padding_x,
+                fps_size.height() + 2 * padding_y,
+            )
             zoom_text = f"{self.zoom_factor:.1f}x"
             zoom_size = painter.fontMetrics().size(0, zoom_text)
             zoom_badge = QtCore.QRectF(
@@ -891,8 +979,10 @@ def run(renderer, args, extension=None):
             )
             painter.setPen(QtCore.Qt.NoPen)
             painter.setBrush(QtGui.QColor(0, 0, 0, 170))
+            painter.drawRoundedRect(fps_badge, 4, 4)
             painter.drawRoundedRect(zoom_badge, 4, 4)
             painter.setPen(QtGui.QColor(255, 255, 255))
+            painter.drawText(fps_badge, QtCore.Qt.AlignCenter, fps_text)
             painter.drawText(zoom_badge, QtCore.Qt.AlignCenter, zoom_text)
             if self.locked_R is not None:
                 margin = 12
@@ -905,7 +995,7 @@ def run(renderer, args, extension=None):
                 text_size = painter.fontMetrics().size(0, text)
                 badge = QtCore.QRectF(
                     self.width() - text_size.width() - 2 * padding_x - margin,
-                    margin,
+                    fps_badge.bottom() + 4,
                     text_size.width() + 2 * padding_x,
                     text_size.height() + 2 * padding_y,
                 )
